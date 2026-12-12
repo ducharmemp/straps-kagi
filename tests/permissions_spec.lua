@@ -1,5 +1,6 @@
 local check = require("tests.helpers").check
-local straps = require("straps").setup({ max_spawn_depth = 3 })
+dofile(require("tests.helpers").straps_root .. "/tests/helpers/route_stub.lua").install()
+local straps = require("straps").setup({ max_spawn_depth = 3, permission_review = "modal" })
 straps.config.session_dir = vim.fn.tempname()
 local registry = require("straps.registry")
 local state = require("straps.state")
