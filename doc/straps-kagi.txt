@@ -1,61 +1,259 @@
-*straps-kagi.txt*  Kagi search and page extraction for straps.nvim
+*straps-kagi.txt*  Web search and page reading through Kagi for Straps
 
-SETUP                                                    *straps-kagi*
+                                                                 *straps-kagi*
+The agent searches the web and reads pages through your Kagi account. An
+extension for Straps (|straps|). License: MIT.
 
-Requires Neovim >= 0.11, straps.nvim and curl. Call after straps setup:
->
-    require("straps_kagi").setup({})
+==============================================================================
+CONTENTS                                                *straps-kagi-contents*
+
+    1. Introduction ............................ |straps-kagi-introduction|
+    2. Requirements ............................ |straps-kagi-requirements|
+    3. Installation ............................ |straps-kagi-install|
+    4. Quick start ............................. |straps-kagi-quickstart|
+    5. Credentials ............................. |straps-kagi-credentials|
+    6. Tools ................................... |straps-kagi-tools|
+    7. Permissions ............................. |straps-kagi-permissions|
+    8. Configuration ........................... |straps-kagi-config|
+    9. Data and privacy ........................ |straps-kagi-data|
+   10. Transport ............................... |straps-kagi-transport|
+   11. Health check ............................ |straps-kagi-health|
+   12. Limits .................................. |straps-kagi-limits|
+
+==============================================================================
+1. INTRODUCTION                 *straps-kagi-introduction* *straps-kagi-intro*
+
+straps-kagi gives the agent two tools. `search` returns ranked titles, URLs
+and snippets, or page Markdown when `extract_count` is set. `fetch` returns a
+public HTTPS page as Markdown. Kagi retrieves the page; this machine never
+connects to the target site.
+
+Both tools run on Kagi's hosted Model Context Protocol (MCP) server at
+https://mcp.kagi.com/mcp: `search` calls Kagi's `kagi_search_fetch` tool and
+`fetch` calls `kagi_extract`.
+
+==============================================================================
+2. REQUIREMENTS                                     *straps-kagi-requirements*
+
+- Neovim 0.11 or newer, with `vim.system`.
+- Straps, set up before this extension.
+- curl.
+- A Kagi API key.
+
+==============================================================================
+3. INSTALLATION                      *straps-kagi-install* *straps-kagi-setup*
+
+straps-suite (https://github.com/ducharmemp/straps-suite) includes this
+extension as `extensions.kagi` (|straps-suite-kagi|).
+
+`trynix` is a flake package that starts Neovim with Straps and this
+extension configured: >sh
+    nix run github:ducharmemp/straps-kagi#trynix
 <
-The default reads $XDG_CONFIG_HOME/straps/kagi_api_key before KAGI_API_KEY.
-With no absolute XDG_CONFIG_HOME, use $HOME/.config/straps/kagi_api_key.
-:StrapsKagiLogin prompts for a key without command arguments. The Lua helper
-require("straps_kagi").login() returns a path or false on cancellation.
-Writes use file mode 0600 and directory mode 0700. Maximum key size: 4096
-bytes. Invalid/insecure existing files stop resolution, including env fallback.
-Secure symlink reads are allowed; writes and deletes refuse symlinks.
-Concurrent hostile directory replacement by the same user is outside the
-credential store's trust boundary.
-An explicit api_key callback overrides file and environment resolution.
-Setup makes no network requests. Health inspects metadata without reading keys.
+lazy.nvim: >lua
+    {
+      'ducharmemp/straps-kagi',
+      lazy = false,
+      dependencies = { 'ducharmemp/straps' },
+      main = 'straps_kagi',
+      opts = {},
+    }
+<
+Keep your Straps spec with its `setup()` call; lazy.nvim runs it before this
+extension's setup.
 
-TOOLS                                                    *straps-kagi-tools*
+vim.pack (requires Neovim 0.12): >lua
+    vim.pack.add({
+      'https://github.com/ducharmemp/straps',
+      'https://github.com/ducharmemp/straps-kagi',
+    })
+    require('straps').setup()
+    require('straps_kagi').setup()
+<
+Any other plugin manager: put the plugin on 'runtimepath' and call
+`require("straps_kagi").setup({})` after Straps setup, from trusted
+configuration outside a Straps session.
 
-search maps to kagi_search_fetch. Required: query. Optional: workflow,
-extract_count, limit, include_domains, exclude_domains, time_relative,
-after, before, file_type, lens_id. Dates use YYYY-MM-DD. time_relative
-excludes after/before. lens_id excludes domain filters, time_relative and
-file_type. See README.md for bounds and workflows.
+Nixvim flake inputs: >nix
+    {
+      inputs.straps.url = "github:ducharmemp/straps";
+      inputs.straps-kagi.url = "github:ducharmemp/straps-kagi";
+    }
+<
+Nixvim configuration: >nix
+    {
+      imports = [
+        inputs.straps.nixvimModules.default
+        inputs.straps-kagi.nixvimModules.default
+      ];
+      plugins.straps.enable = true;
+      plugins.straps-kagi.enable = true;
+      plugins.straps-kagi.settings = { timeout_ms = 30000; };
+    }
+<
+`plugins.straps-kagi.settings` is passed to `setup()`. The flake also exports
+a default package and `overlays.default`, which adds
+`vimPlugins.straps-kagi`.
 
-fetch maps to kagi_extract. Required: url. Accepts public-looking HTTPS DNS
-URLs without credentials, IP literals or explicit ports. Kagi requests the
-page. The plugin does not resolve DNS or establish upstream address safety.
+==============================================================================
+4. QUICK START                                        *straps-kagi-quickstart*
 
-Both tools send data to Kagi and may incur API charges. Treat returned text
-as untrusted data.
+1. Run |:StrapsKagiLogin| and type your Kagi API key at the hidden prompt.
+2. In a Straps session, run |:StrapsAuto| search to let the agent call both
+   tools without a confirmation prompt per call.
+3. Ask for something that needs the web, such as "Find the Neovim 0.12
+   release notes and list the vim.pack changes". The agent calls `search`,
+   then `fetch` on a result, and answers from the page text.
 
-PERMISSIONS                                              *straps-kagi-permissions*
+Without the grant in step 2, each call asks for confirmation.
 
-:StrapsAuto search grants both tools to the current session. net alone does
-not grant them. Subagent allow={"search"} delegates within the parent ceiling.
-Readonly children cannot search. Setup refuses generic tool-name collisions.
+==============================================================================
+5. CREDENTIALS                                       *straps-kagi-credentials*
 
-OPTIONS                                                  *straps-kagi-options*
+                                                         *straps_kagi.login()*
+                                     *straps-kagi-commands* *:StrapsKagiLogin*
+:StrapsKagiLogin
+        Prompt for a Kagi API key with a secret-input prompt and store it.
+        The command takes no arguments, so the key never appears on a
+        command line. The Lua helper `require("straps_kagi").login()` does
+        the same from trusted configuration and returns the file path, or
+        false on cancellation.
 
-api_key               Optional callback; default stored key then KAGI_API_KEY.
-timeout_ms            30000; total deadline including queueing and cleanup.
-max_response_bytes    1048576; per-request wire byte cap.
-max_output_bytes      100000; success/error text cap, minimum 32, with marker.
+                                                               *$KAGI_API_KEY*
+The default resolver reads, in order:
+1. `$XDG_CONFIG_HOME/straps/kagi_api_key`, or
+   `$HOME/.config/straps/kagi_api_key` when XDG_CONFIG_HOME is absent or
+   relative.
+2. The `KAGI_API_KEY` environment variable.
 
-require("straps_kagi").status() reports registration and endpoint without
-credentials. The endpoint is fixed to https://mcp.kagi.com/mcp. Redirects
-and automatic tool-call retries are disabled. Cancellation stops the local
-request; remote work may continue. Session cleanup failures are reported.
+The helper creates the `straps` directory with mode 0700 and writes the key
+file with mode 0600. Keys must contain at most 4096 bytes. Never pass a key
+as a command argument or put credentials in a transcript.
 
-LIMITS                                                   *straps-kagi-limits*
+An existing invalid, empty, unreadable or insecure stored file stops
+resolution even when the environment contains a key. Secure symlink targets
+can be read; writes and deletes refuse symlinks. The store does not defend
+against another process, running as your user, that replaces the `straps`
+directory while the store is using it. An explicit `api_key` callback
+(|straps-kagi-options|) overrides both stored and environment credentials
+and must return a valid key.
+
+==============================================================================
+6. TOOLS                                                   *straps-kagi-tools*
+
+search                                      *tool.search* *straps-kagi-search*
+        Required: `query`. Optional fields, with the default that the tool
+        schema shows the model:
+        `workflow`        `search`, `news`, `videos`, `podcasts` or
+                          `images` (schema default `search`).
+        `extract_count`   0-10 (schema default 0).
+        `limit`           1-1024 results per category (schema default 10).
+        `include_domains`, `exclude_domains`
+                          Arrays of nonempty strings.
+        `time_relative`   `day`, `week` or `month`.
+        `after`, `before` Inclusive dates, `YYYY-MM-DD`.
+        `file_type`, `lens_id`
+                          Nonempty strings. `lens_id` is a shareable Kagi
+                          lens ID or URL.
+
+        `time_relative` excludes `after` and `before`. A lens excludes
+        domain filters, `time_relative` and `file_type`. Local validation
+        rejects unknown fields, invalid calendar dates, out-of-range
+        integers and these combinations before any request.
+
+        The extension sends only the fields the model passes. When a field is
+        omitted, Kagi applies its own default.
+
+fetch                                         *tool.fetch* *straps-kagi-fetch*
+        Required: `url`. Accepts a public-looking HTTPS DNS URL without
+        credentials, IP literals or explicit ports. Validation rejects
+        local hostname suffixes (`localhost`, `local`, `internal`, `lan`,
+        `home`, `test`, `invalid`, `onion`) but does not resolve DNS. Kagi
+        resolves and requests the target; the extension cannot establish
+        whether a public-looking hostname resolves to a private address at
+        Kagi.
+
+Returned page text and search results are untrusted data.
+
+==============================================================================
+7. PERMISSIONS                                       *straps-kagi-permissions*
+
+Both tools require the `search` category. |:StrapsAuto| search grants that
+category to the current session. Without a grant, normal confirmation
+applies. The `net` category does not grant these tools. The `search` grant
+covers both search and extraction, including `search` requests with page
+extracts. Tool-specific grants remain available.
+
+Subagents may receive `allow={"search"}` within their parent's permission
+ceiling; readonly children cannot use these tools. Setup refuses existing
+`search` or `fetch` definitions instead of replacing them.
+
+==============================================================================
+8. CONFIGURATION                    *straps-kagi-options* *straps-kagi-config*
+
+Pass options to `require("straps_kagi").setup({ ... })`. Unknown keys raise
+an error. Numeric options must be positive integers no larger than
+2147483647.
+
+                                                         *straps-kagi-api_key*
+api_key            Optional callback, called per invocation, that returns
+                   the key. Default: the stored key, then `KAGI_API_KEY`.
+                                                      *straps-kagi-timeout_ms*
+timeout_ms         Default 30000. Total invocation deadline, including
+                   subprocess admission (queueing) and cleanup.
+                                              *straps-kagi-max_response_bytes*
+max_response_bytes Default 1048576. Per-request wire response cap.
+                                                *straps-kagi-max_output_bytes*
+max_output_bytes   Default 100000, minimum 32. Cap on retained success or
+                   error text; truncated text carries a marker.
+
+                                                        *straps_kagi.status()*
+`require("straps_kagi").status()` reports configuration, endpoint and
+registration state without returning the key.
+
+==============================================================================
+9. DATA AND PRIVACY                   *straps-kagi-data* *straps-kagi-privacy*
+
+Each `search` call sends the query and its filters to Kagi at
+https://mcp.kagi.com/mcp. Each `fetch` call sends the page URL to Kagi,
+which requests the page. Every request authenticates with your Kagi API
+key. Usage charges may apply; see Kagi's pricing.
+
+Search results and fetched page text come back as tool results. Straps
+sends them to the session's provider with the rest of the session.
+
+Setup and the health check make no network requests. The health check
+inspects the key file's metadata without reading its contents.
+
+Straps' read tools can read the stored key file without a prompt, and the
+key then goes to your provider; see |straps-privacy|.
+
+==============================================================================
+10. TRANSPORT                                          *straps-kagi-transport*
+
+The endpoint is fixed. Each invocation initializes an MCP connection, sends
+the initialized notification and calls one upstream tool. Authentication
+goes through curl's stdin configuration, never process arguments. Redirects
+and automatic tool-call retries are disabled.
+
+Cancellation kills the local request and skips session cleanup; remote work
+may continue. HTTP, protocol and tool errors are reported. A failed session
+cleanup is reported and does not retry the search.
+
+==============================================================================
+11. HEALTH CHECK                                          *straps-kagi-health*
+
+`:checkhealth straps_kagi` checks local prerequisites and registration: the
+Straps registry, tool registration, the stored key file's mode, curl and
+`vim.system`. It does not resolve credentials or contact Kagi.
+
+==============================================================================
+12. LIMITS                                                *straps-kagi-limits*
 
 Supports MCP 2025-06-18 HTTP POST JSON/SSE responses. No local stdio, OAuth,
 dynamic tool discovery or general bidirectional server streams. Hosted
 compatibility requires an authenticated smoke test; fixture tests cannot
-establish it.
+establish it. Two things remain unverified: live compatibility with the
+hosted server, and tests on platforms other than `x86_64-linux`.
 
- vim:tw=78:ts=8:ft=help:norl:
+vim:tw=78:ts=8:noet:ft=help:norl:

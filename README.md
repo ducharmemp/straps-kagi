@@ -1,57 +1,104 @@
 # straps-kagi
 
-Kagi search and page extraction tools for straps.nvim. `search` calls `kagi_search_fetch`; `fetch` calls `kagi_extract` on the hosted Model Context Protocol (MCP) server at `https://mcp.kagi.com/mcp`.
+The agent searches the web and reads pages through your Kagi account. An extension for [Straps](https://github.com/ducharmemp/straps).
+
+```
+search{ query = "Neovim 0.12 release notes vim.pack" }
+fetch{ url = "https://neovim.io/doc/user/news.html" }
+```
+
+The agent can search the web for information newer than its training data. `search` returns ranked results. When the agent sets `extract_count`, `search` returns page Markdown instead. `fetch` asks Kagi to retrieve a page, so this machine never connects to the target site.
+
+**straps-kagi sends each search query with its filters, and each URL the agent fetches, to Kagi's hosted Model Context Protocol (MCP) server (`https://mcp.kagi.com/mcp`) with your Kagi API key. Usage charges may apply; see Kagi's pricing. Search results and fetched page text go into the session, and Straps sends them to the session's provider like any other tool result.** See `:help straps-kagi-data`.
+
+## Requirements
+
+Neovim 0.11 or newer, Straps, curl and a Kagi API key.
 
 ## Install
 
-Require Neovim 0.11 or newer, straps.nvim and curl. Put this plugin on runtimepath and call setup after straps setup from trusted configuration:
+Included in [straps-suite](https://github.com/ducharmemp/straps-suite) as `extensions.kagi`.
+
+Try it: `nix run github:ducharmemp/straps-kagi#trynix`. `trynix` is a flake package that starts Neovim with Straps and this extension configured. This `trynix` pins an older Straps whose `:StrapsLogin` signs in to ChatGPT only, so before the `nix run`, enter an Anthropic key with `read -rs ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY`. Inside `trynix`, run `:Straps` to open a session.
+
+## Quick start
+
+1. Run `:StrapsKagiLogin` and type your API key at the hidden prompt. The key file goes to `$XDG_CONFIG_HOME/straps/kagi_api_key` (default `~/.config/straps/kagi_api_key`) with mode `0600`.
+2. In a Straps session, run `:StrapsAuto search`. A Straps grant lets the agent call a category of tools in a session without asking you each time; this grant covers both tools.
+3. Ask for something that needs the web. The agent calls `search`, then `fetch` on a result, and answers from the page text.
+
+Without the grant in step 2, each call asks for confirmation.
+
+## Standalone install
+
+lazy.nvim:
 
 ```lua
-require("straps_kagi").setup({})
+{
+  'ducharmemp/straps-kagi',
+  lazy = false,
+  dependencies = { 'ducharmemp/straps' },
+  main = 'straps_kagi',
+  opts = {},
+}
 ```
 
-The default resolver reads `$XDG_CONFIG_HOME/straps/kagi_api_key`, or `$HOME/.config/straps/kagi_api_key` when XDG_CONFIG_HOME is absent or relative, before `KAGI_API_KEY`. Run `:StrapsKagiLogin` for a secret-input prompt, or call `require("straps_kagi").login()` from trusted configuration. The helper creates the straps directory with mode `0700` and writes the key file with mode `0600`. Keys must contain at most 4096 bytes. Never pass a key as a command argument or put credentials in a transcript.
+Keep your Straps spec with its `setup()` call; lazy.nvim runs it before this extension's setup.
 
-An existing invalid, empty, unreadable or insecure stored file stops resolution even when the environment contains a key. Secure symlink targets can be read; writes and deletes refuse symlinks. Concurrent hostile directory replacement by the same user lies outside the credential store's trust boundary. An explicit `api_key` callback overrides both stored and environment credentials and must return a valid key. Setup and health checks make no network requests; health inspects file metadata without reading its contents.
+vim.pack (requires Neovim 0.12):
 
-For Nixvim, import `straps.nixvimModules.default` and `straps-kagi.nixvimModules.default`, then enable `plugins.straps.enable` and `plugins.straps-kagi.enable`. Configure `plugins.straps-kagi.settings` as needed. The flake also exports a default package and `overlays.default`.
+```lua
+vim.pack.add({
+  'https://github.com/ducharmemp/straps',
+  'https://github.com/ducharmemp/straps-kagi',
+})
+require('straps').setup()
+require('straps_kagi').setup()
+```
 
-## Permissions
+Nixvim flake inputs:
 
-Both tools require the `search` category. Run `:StrapsAuto search` to grant that category to the current session. Without a grant, normal confirmation applies. The `net` category does not grant these tools. Subagents may receive `allow={"search"}` within their parent's permission ceiling; readonly children cannot use these tools. Tool-specific grants remain available. Setup refuses existing `search` or `fetch` definitions instead of replacing them.
+```nix
+{
+  inputs.straps.url = "github:ducharmemp/straps";
+  inputs.straps-kagi.url = "github:ducharmemp/straps-kagi";
+}
+```
 
-Queries and target URLs leave the machine and reach Kagi. API usage may incur charges. The search grant covers both search and extraction, including `search` requests with page extracts.
+Nixvim configuration:
 
-## Tools
-
-`search` accepts `query` and optional `workflow` (`search`, `news`, `videos`, `podcasts`, `images`), `extract_count` (0–10), `limit` (1–1024 per category), `include_domains`, `exclude_domains`, `time_relative` (`day`, `week`, `month`), `after`, `before`, `file_type` and `lens_id`. Dates use `YYYY-MM-DD`. `time_relative` excludes date bounds. A lens excludes domain filters, `time_relative` and `file_type`. Omitted defaults come from Kagi.
-
-`fetch` accepts a public-looking HTTPS DNS URL without credentials, IP literals or explicit ports. Validation rejects local hostname suffixes but does not resolve DNS. Kagi resolves and requests the target; the plugin cannot establish whether a public-looking hostname resolves to a private address at Kagi. Returned page text and search results are untrusted data.
+```nix
+{
+  imports = [
+    inputs.straps.nixvimModules.default
+    inputs.straps-kagi.nixvimModules.default
+  ];
+  plugins.straps.enable = true;
+  plugins.straps-kagi.enable = true;
+  plugins.straps-kagi.settings = { timeout_ms = 30000; };
+}
+```
 
 ## Configuration
 
-| Key | Default | Meaning |
+Pass options to `setup()` or to the Nixvim `settings` attribute:
+
+| Option | Default | Meaning |
 | --- | --- | --- |
-| `api_key` | Stored key, then `KAGI_API_KEY` | Optional callback override, called per invocation. |
-| `timeout_ms` | `30000` | Total invocation deadline, including subprocess admission and cleanup. |
-| `max_response_bytes` | `1048576` | Per-request wire response cap. |
-| `max_output_bytes` | `100000` | Retained success or error text cap, minimum 32; truncated text has a marker. |
+| `api_key` | stored key, then `KAGI_API_KEY` | Callback that returns the key. |
+| `timeout_ms` | `30000` | Total deadline for one tool call. |
+| `max_output_bytes` | `100000` | Cap on the text returned to the agent. |
 
-`:checkhealth straps_kagi` checks local prerequisites and registration without contacting Kagi. `:help straps-kagi` describes the tools. `require("straps_kagi").status()` reports configuration and registration state without returning the key.
+See `:help straps-kagi` for every option.
 
-The endpoint is fixed. Authentication goes through curl's stdin configuration rather than process arguments. Redirects and automatic tool-call retries are disabled. Cancellation kills the local request and skips session cleanup; remote work may continue. HTTP, protocol and tool errors are reported. A failed session cleanup does not retry the search.
+## Documentation
+
+`:help straps-kagi` covers credentials, tool parameters, permissions and limits. `:checkhealth straps_kagi` checks the setup without contacting Kagi.
 
 ## Development
 
-From this directory:
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-```sh
-nix develop path:. --no-write-lock-file --command env STRAPS_ROOT=../straps busted tests/transport_spec.lua
-nix develop path:. --no-write-lock-file --command env STRAPS_ROOT=../straps bash -c 'fail=0; for spec in tests/*_spec.lua; do busted "$spec" || fail=1; done; exit "$fail"'
-nix flake check path:. --no-write-lock-file
-nix build path:.#default --no-link --no-write-lock-file
-```
+## License
 
-Each spec runs in a separate headless Neovim. The flake checks the pinned default Neovim, Neovim 0.11 and a configured Nixvim startup. Run the baseline suite with `nix develop path:.#nvim-0_11 --no-write-lock-file --command env STRAPS_ROOT=../straps bash -c 'fail=0; for spec in tests/*_spec.lua; do busted "$spec" || fail=1; done; exit "$fail"'`. Fixtures make no real Kagi requests. Set `STRAPS_KAGI_INVERT` to an assertion index to require that selected assertion to fail; specs print `ASSERTIONS=N`. Restore the environment and rerun the suite after counterfactual checks. The flake pins development dependencies and requires no lockfile.
-
-Live hosted compatibility and non-host runtime acceptance remain unverified until recorded tests establish them. Local stdio, OAuth and general MCP server support are outside this release.
+MIT. See [LICENSE](LICENSE).
