@@ -2,7 +2,7 @@ local H = require("tests.helpers")
 local check = H.check
 require("straps").setup({})
 local registry = require("straps.registry")
-local transport = require("straps_kagi.transport")
+local transport
 local root, old_path, original_system
 local key = 'secret-"\\token'
 
@@ -75,6 +75,8 @@ describe("Kagi transport", function()
     vim.env.PATH = root .. ":" .. old_path
     vim.env.STRAPS_KAGI_TRANSPORT_FIXTURE = root
     original_system = vim.system
+    package.loaded["straps_kagi.transport"] = nil
+    transport = require("straps_kagi.transport")
     prepare()
   end)
   after_each(function()
@@ -95,20 +97,278 @@ describe("Kagi transport", function()
     idle()
   end)
 
-  it("carries a session and deletes it on success", function()
+  local function tool_response(n, id, text)
+    response(n, { jsonrpc = "2.0", id = id, result = { content = { { type = "text", text = text } } } })
+  end
+
+  it("keeps the session after success and sends one request for the next call", function()
     prepare(true)
-    local ok = run()
-    check(ok, "session call succeeds")
+    check(run(), "session call succeeds")
     check(read("stdin.3"):find("Mcp-Session-Id: session-test", 1, true) ~= nil, "session propagated")
-    check(read("stdin.4"):find('request = "DELETE"', 1, true) ~= nil, "session deleted")
+    check(read("count") == "3", "successful session kept")
+    tool_response(4, 3, "second")
+    local ok, text = run()
+    check(ok and text == "second", "reused session call succeeds")
+    check(read("count") == "4", "second call sends one request")
+    check(read("stdin.4"):find("tools/call", 1, true) ~= nil, "second request calls the tool")
+    check(read("stdin.4"):find('\\"id\\":3', 1, true) ~= nil, "request ID unused in this session")
+    check(read("stdin.4"):find("Mcp-Session-Id: session-test", 1, true) ~= nil, "second request carries the session")
+    idle()
+  end)
+
+  it("skips initialization on the next call when the server assigns no session", function()
+    check(run(), "first call succeeds")
+    tool_response(4, 3, "second")
+    local ok, text = run()
+    check(ok and text == "second" and read("count") == "4", "second call sends one request")
+    check(read("stdin.4"):find("Mcp-Session-Id", 1, true) == nil, "no session header invented")
+    idle()
+  end)
+
+  it("starts a new session once when the server ended the kept one", function()
+    prepare(true)
+    check(run(), "first call succeeds")
+    write("response.4", "HTTP/1.1 404 Not Found\r\n\r\ngone")
+    response(5, { jsonrpc = "2.0", id = 1, result = { protocolVersion = "2025-06-18" } }, "Mcp-Session-Id: session-new\r\n")
+    write("response.6", "HTTP/1.1 202 Accepted\r\n\r\n")
+    tool_response(7, 2, "renewed")
+    local ok, text = run()
+    check(ok and text == "renewed", "call succeeds in the new session: " .. tostring(text))
+    check(read("count") == "7", "one new initialization and one new tool call")
+    check(read("stdin.7"):find("Mcp-Session-Id: session-new", 1, true) ~= nil, "new session used")
+    tool_response(8, 3, "kept")
+    ok, text = run()
+    check(ok and text == "kept" and read("stdin.8"):find("session-new", 1, true) ~= nil, "new session kept")
+    idle()
+  end)
+
+  it("does not retry a 404 in a new session", function()
+    prepare(true)
+    write("response.3", "HTTP/1.1 404 Not Found\r\n\r\ngone")
+    failed("HTTP 404")
+    check(read("count") == "4", "tool call sent once, then the session is deleted")
+    idle()
+  end)
+
+  it("does not repeat the tool call when the reply to a server request gets a 404", function()
+    prepare(true)
+    check(run(), "first call succeeds")
+    write("response.4", 'HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n'
+      .. 'data: {"jsonrpc":"2.0","id":99,"method":"ping"}\n\n')
+    write("response.5", "HTTP/1.1 404 Not Found\r\n\r\ngone")
+    write("response.6", "HTTP/1.1 404 Not Found\r\n\r\ngone")
+    local text = failed("HTTP 404")
+    check(text:find("session cleanup failed: HTTP 404", 1, true) ~= nil, "cleanup status reported")
+    check(read("count") == "6" and read("stdin.6"):find('request = "DELETE"', 1, true) ~= nil, "no new session started")
+    idle()
+  end)
+
+  it("does not repeat a 404 on a kept connection without a session", function()
+    check(run(), "first call succeeds")
+    write("response.4", "HTTP/1.1 404 Not Found\r\n\r\ngone")
+    failed("HTTP 404")
+    check(read("count") == "4", "tool call sent once")
+    idle()
+  end)
+
+  it("forgets the kept session when a call that uses it is cancelled", function()
+    prepare(true)
+    check(run(), "first call succeeds")
+    write("wait.4", "")
+    failed("cancelled", nil, function() return read("count") == "4" end)
+    response(5, { jsonrpc = "2.0", id = 1, result = { protocolVersion = "2025-06-18" } })
+    write("response.6", "HTTP/1.1 202 Accepted\r\n\r\n")
+    tool_response(7, 2, "fresh")
+    local ok, text = run()
+    check(ok and text == "fresh" and read("stdin.5"):find("initialize", 1, true) ~= nil, "next call initializes")
+    idle()
+  end)
+
+  local function call_that_never_resumes()
+    local handlers = {}
+    local co = coroutine.create(function()
+      transport.call("kagi_search_fetch", { query = "q" }, { api_key = function() return key end, timeout_ms = 3000 }, {
+        bufnr = 0, cancelled = function() return false end, on_cancel = function(fn) handlers[#handlers + 1] = fn end,
+        await = function(begin) begin(function() end); return coroutine.yield() end,
+      })
+    end)
+    assert(coroutine.resume(co))
+    return handlers
+  end
+
+  it("keeps the session when a finished call's cancel handlers run", function()
+    prepare(true)
+    local handlers = {}
+    check(run(nil, nil, function(ctx)
+      local on_cancel = ctx.on_cancel
+      ctx.on_cancel = function(fn) handlers[#handlers + 1] = fn; on_cancel(fn) end
+    end), "first call succeeds")
+    for _, fn in ipairs(handlers) do fn() end
+    tool_response(4, 3, "second")
+    local ok, text = run()
+    check(ok and text == "second" and read("count") == "4", "next call reuses the session")
+    idle()
+  end)
+
+  it("releases the kept session when a cancelled call never resumes", function()
+    prepare(true)
+    check(run(), "first call succeeds")
+    write("wait.4", "")
+    local handlers = call_that_never_resumes()
+    assert(vim.wait(2000, function() return read("count") == "4" end, 5), "request did not start")
+    for _, fn in ipairs(handlers) do fn() end
+    response(5, { jsonrpc = "2.0", id = 1, result = { protocolVersion = "2025-06-18" } })
+    write("response.6", "HTTP/1.1 202 Accepted\r\n\r\n")
+    tool_response(7, 2, "fresh")
+    local ok, text = run()
+    check(ok and text == "fresh" and read("stdin.5"):find("initialize", 1, true) ~= nil, "next call initializes")
+    idle()
+  end)
+
+  it("does not retry other failures and forgets the kept session", function()
+    prepare(true)
+    check(run(), "first call succeeds")
+    write("response.4", "HTTP/1.1 503 Unavailable\r\n\r\nbusy")
+    write("response.5", "HTTP/1.1 204 No Content\r\n\r\n")
+    failed("HTTP 503")
+    check(read("count") == "5", "failed call not repeated")
+    check(read("stdin.5"):find('request = "DELETE"', 1, true) ~= nil, "failed session deleted")
+    response(6, { jsonrpc = "2.0", id = 1, result = { protocolVersion = "2025-06-18" } })
+    write("response.7", "HTTP/1.1 202 Accepted\r\n\r\n")
+    tool_response(8, 2, "fresh")
+    local ok, text = run()
+    check(ok and text == "fresh" and read("stdin.6"):find("initialize", 1, true) ~= nil, "next call initializes")
+    idle()
+  end)
+
+  it("does not send one key's session with another key", function()
+    prepare(true)
+    check(run(), "first call succeeds")
+    response(4, { jsonrpc = "2.0", id = 1, result = { protocolVersion = "2025-06-18" } })
+    write("response.5", "HTTP/1.1 202 Accepted\r\n\r\n")
+    tool_response(6, 2, "other")
+    local ok, text = run({ api_key = function() return "other-key" end })
+    check(ok and text == "other", "other key call succeeds")
+    check(read("stdin.4"):find("initialize", 1, true) ~= nil, "other key initializes")
+    check(read("stdin.6"):find("session-test", 1, true) == nil, "session stays with its key")
+    tool_response(7, 3, "again")
+    ok, text = run({ api_key = function() return "other-key" end })
+    check(ok and text == "again" and read("count") == "7", "the latest key's connection is kept")
+    idle()
+  end)
+
+  local function overlapping_calls()
+    local held, results = {}, {}
+    local real = vim.system
+    vim.system = function(argv, opts, on_exit)
+      return real(argv, opts, function(out) held[#held + 1] = function() on_exit(out) end end)
+    end
+    local function start(i)
+      local co = coroutine.create(function()
+        local self = coroutine.running()
+        local ctx = { bufnr = 0, cancelled = function() return false end, on_cancel = function() end }
+        ctx.await = function(begin)
+          begin(function(value) vim.schedule(function() assert(coroutine.resume(self, value)) end) end)
+          return coroutine.yield()
+        end
+        results[i] = { pcall(transport.call, "kagi_search_fetch", { query = "q" },
+          { api_key = function() return key end, timeout_ms = 3000 }, ctx) }
+      end)
+      assert(coroutine.resume(co))
+    end
+    local function wait_for(count)
+      assert(vim.wait(2000, function() return #held == count end, 5), "expected " .. count .. " finished requests, got " .. #held)
+    end
+    local function wait_result(i)
+      assert(vim.wait(2000, function() return results[i] ~= nil end, 5), "call " .. i .. " did not finish")
+      return unpack(results[i])
+    end
+    return start, held, wait_for, wait_result
+  end
+
+  it("keeps a session alive while another call uses it", function()
+    prepare(true)
+    check(run(), "first call succeeds")
+    write("response.4", "HTTP/1.1 503 Unavailable\r\n\r\nbusy")
+    tool_response(5, 4, "slow")
+    local start, held, wait_for, wait_result = overlapping_calls()
+    start(1); wait_for(1)
+    start(2); wait_for(2)
+    held[1]()
+    check(not wait_result(1) and read("count") == "5", "failing call leaves the session in use alone")
+    held[2]()
+    local ok, text = wait_result(2)
+    check(ok and text == "slow", "concurrent call succeeds: " .. tostring(text))
+    check(read("count") == "5", "session that still answers is kept")
+    idle()
+  end)
+
+  it("deletes a failed session after another call on it was cancelled and never resumed", function()
+    prepare(true)
+    check(run(), "first call succeeds")
+    write("wait.4", "")
+    write("response.5", "HTTP/1.1 503 Unavailable\r\n\r\nbusy")
+    write("response.6", "HTTP/1.1 204 No Content\r\n\r\n")
+    local start, held, wait_for, wait_result = overlapping_calls()
+    local handlers = call_that_never_resumes()
+    assert(vim.wait(2000, function() return read("count") == "4" end, 5), "request did not start")
+    start(1); wait_for(1)
+    for _, fn in ipairs(handlers) do fn() end
+    wait_for(2)
+    held[1](); wait_for(3); held[3]()
+    check(not wait_result(1), "second call fails")
+    check(read("stdin.6"):find('request = "DELETE"', 1, true) ~= nil, "failed session deleted")
+    idle()
+  end)
+
+  it("does not restore a session that another call found ended", function()
+    prepare(true)
+    check(run(), "first call succeeds")
+    write("response.4", "HTTP/1.1 404 Not Found\r\n\r\ngone")
+    tool_response(5, 4, "late")
+    response(6, { jsonrpc = "2.0", id = 1, result = { protocolVersion = "2025-06-18" } }, "Mcp-Session-Id: session-new\r\n")
+    write("response.7", "HTTP/1.1 202 Accepted\r\n\r\n")
+    tool_response(8, 2, "renewed")
+    local start, held, wait_for, wait_result = overlapping_calls()
+    start(1); wait_for(1)
+    start(2); wait_for(2)
+    held[1](); wait_for(3)
+    held[2]()
+    local ok, text = wait_result(2)
+    check(ok and text == "late", "call on the ended session keeps its result: " .. tostring(text))
+    held[3](); wait_for(4); held[4](); wait_for(5); held[5]()
+    ok, text = wait_result(1)
+    check(ok and text == "renewed" and read("count") == "8", "new session kept without a DELETE: " .. tostring(text))
+    idle()
+  end)
+
+  it("deletes the extra session when two first calls overlap", function()
+    local start, held, wait_for, wait_result = overlapping_calls()
+    for n, name in ipairs({ "one", "two" }) do
+      response(n, { jsonrpc = "2.0", id = 1, result = { protocolVersion = "2025-06-18" } }, "Mcp-Session-Id: session-" .. name .. "\r\n")
+      start(n); wait_for(n)
+    end
+    write("response.3", "HTTP/1.1 202 Accepted\r\n\r\n")
+    tool_response(4, 2, "first")
+    held[1](); wait_for(3); held[3](); wait_for(4); held[4]()
+    check(wait_result(1), "first call succeeds")
+    write("response.5", "HTTP/1.1 202 Accepted\r\n\r\n")
+    tool_response(6, 2, "second")
+    write("response.7", "HTTP/1.1 500 Failure\r\n\r\nfailed " .. key)
+    held[2](); wait_for(5); held[5](); wait_for(6); held[6](); wait_for(7); held[7]()
+    local ok, text = wait_result(2)
+    check(ok and text == "second\n[session cleanup failed: HTTP 500: failed [REDACTED]\n]", "result kept with cleanup note: " .. tostring(text))
+    check(read("stdin.7"):find('request = "DELETE"', 1, true) ~= nil, "extra session deleted")
+    check(read("stdin.7"):find("session-two", 1, true) ~= nil, "kept session not deleted")
     idle()
   end)
 
   it("reports cleanup failures without retrying the tool", function()
     prepare(true)
+    response(3, { jsonrpc = "2.0", id = 2, error = { code = -32001, message = "failure" } })
     write("response.4", "HTTP/1.1 500 Failure\r\n\r\nfailed")
-    local ok, text = run()
-    check(ok and text:find("session cleanup failed: HTTP 500", 1, true) ~= nil, "cleanup failure reported")
+    local text = failed("JSON-RPC error -32001")
+    check(text:find("session cleanup failed: HTTP 500", 1, true) ~= nil, "cleanup failure reported")
     check(read("count") == "4", "tool not retried for cleanup failure")
     idle()
   end)
@@ -212,7 +472,7 @@ describe("Kagi transport", function()
     idle()
   end)
 
-  for _, kind in ipairs({ "HTTP", "tool", "JSON-RPC", "cleanup", "failed cleanup" }) do
+  for _, kind in ipairs({ "HTTP", "tool", "JSON-RPC", "failed cleanup" }) do
     it("bounds sanitized " .. kind .. " failures including their prefix", function()
       local message = key .. string.rep("é", 80)
       if kind == "HTTP" then write("response.3", "HTTP/1.1 500 Failure\r\n\r\n" .. message)
@@ -222,20 +482,17 @@ describe("Kagi transport", function()
         response(3, { jsonrpc = "2.0", id = 2, error = { code = -32000, message = message } })
       else
         prepare(true)
-        response(3, { jsonrpc = "2.0", id = 2, result = { content = { { type = "text", text = "" } } } })
+        response(3, { jsonrpc = "2.0", id = 2, error = { code = -32000, message = message } })
         write("response.4", "HTTP/1.1 500 Failure\r\n\r\n" .. message)
-        if kind == "failed cleanup" then
-          response(3, { jsonrpc = "2.0", id = 2, error = { code = -32000, message = message } })
-        end
       end
       local ok, text = run({ max_output_bytes = 74 })
-      check(ok == (kind == "cleanup"), kind .. " preserves success or failure")
+      check(not ok, kind .. " preserves failure")
       check(#text <= 74, kind .. " failure obeys output cap")
       check(text:sub(-19) == "\n[output truncated]", kind .. " failure retains full marker")
       check(text:find(key, 1, true) == nil, kind .. " failure redacts credential")
       check(text:find("[REDACTED]", 1, true) ~= nil, kind .. " failure sanitizes before truncation")
       check(pcall(vim.str_utfindex, text, "utf-32", #text, true), kind .. " failure remains UTF-8")
-      if not ok then check(text:sub(1, 6) == "kagi: ", kind .. " failure includes prefix within cap") end
+      check(text:sub(1, 6) == "kagi: ", kind .. " failure includes prefix within cap")
       idle()
     end)
   end
@@ -345,6 +602,7 @@ describe("Kagi transport", function()
   for _, stage in ipairs({ 1, 2, 3, 4 }) do
     it("cancels transport at lifecycle stage " .. stage, function()
       prepare(true)
+      if stage == 4 then response(3, { jsonrpc = "2.0", id = 2, error = { code = -32001, message = "failure" } }) end
       write("wait." .. stage, "")
       failed("cancelled", nil, function()
         return vim.fn.filereadable(root .. "/count") == 1 and tonumber(read("count")) == stage

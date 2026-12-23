@@ -2,11 +2,9 @@
 
 This file holds the test commands for straps-kagi. Run them from the repository root. Every command passes `--no-write-lock-file`.
 
-## Known issue
-
-The flake's Straps input lacks `tests/helpers/route_stub.lua`. With that input, `tests/permissions_spec.lua` fails to load and `nix flake check --no-write-lock-file path:.` fails. The Busted commands below use the sibling checkout.
-
 ## Run the tests
+
+The Busted commands use the sibling Straps checkout. `nix flake check` uses the Straps revision pinned in `flake.nix`.
 
 ```sh
 nix develop path:. --no-write-lock-file --command env STRAPS_ROOT=../straps busted tests/transport_spec.lua

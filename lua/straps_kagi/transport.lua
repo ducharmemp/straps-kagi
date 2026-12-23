@@ -1,6 +1,8 @@
 local M = {}
 local endpoint = "https://mcp.kagi.com/mcp"
 local protocol = "2025-06-18"
+local SESSION_ENDED = {}
+local shared
 
 local function quote(value)
   return '"' .. value:gsub("\\", "\\\\"):gsub('"', '\\"'):gsub("\n", "\\n"):gsub("\r", "\\r"):gsub("\t", "\\t") .. '"'
@@ -47,6 +49,12 @@ function M.call(name, arguments, config, ctx)
     if is_cancelled() then error("cancelled; remote work may continue", 0) end
     if remaining() == 0 then error("total deadline exceeded", 0) end
   end
+  local session, connection, reused, joined
+  local function leave()
+    if not joined then return end
+    joined = false
+    connection.users = connection.users - 1
+  end
   local function bounded_await(start, stop)
     guard()
     return ctx.await(function(resolve)
@@ -63,13 +71,14 @@ function M.call(name, arguments, config, ctx)
       end
       ctx.on_cancel(function()
         cancelled = true
+        if joined and shared == connection then shared = nil end
+        leave()
         abort("cancelled; remote work may continue")
       end)
       vim.defer_fn(function() abort("total deadline exceeded") end, remaining())
       if not finished then start(finish) end
     end)
   end
-  local session
   local request
   request = function(method, payload)
     guard()
@@ -187,6 +196,7 @@ function M.call(name, arguments, config, ctx)
     local headers, body, status = http_parts(raw)
     if not headers then error("malformed HTTP response", 0) end
     if not status then error("malformed HTTP status", 0) end
+    if status == 404 and reused and session and payload and payload.method == "tools/call" then error(SESSION_ENDED, 0) end
     if status < 200 or status >= 300 then error("HTTP " .. status .. ": " .. body, 0) end
     local headers_lower = headers:lower()
     local assigned = headers:match("\n[Mm][Cc][Pp]%-[Ss][Ee][Ss][Ss][Ii][Oo][Nn]%-[Ii][Dd]:%s*([^\n]+)")
@@ -242,12 +252,39 @@ function M.call(name, arguments, config, ctx)
     local cleaned = require("straps_kagi.credentials").clean_key(value)
     if not cleaned then error("KAGI_API_KEY is missing or invalid", 0) end
     key = cleaned
-    local initialized = rpc({ jsonrpc = "2.0", id = 1, method = "initialize", params = {
-      protocolVersion = protocol, capabilities = vim.empty_dict(), clientInfo = { name = "straps-kagi", version = "0.1.0" },
-    } })
-    if initialized.protocolVersion ~= protocol then error("unsupported MCP protocol version", 0) end
-    rpc({ jsonrpc = "2.0", method = "notifications/initialized" })
-    local result = rpc({ jsonrpc = "2.0", id = 2, method = "tools/call", params = { name = name, arguments = arguments } })
+    local owner = vim.fn.sha256(key)
+    local function use(candidate)
+      connection, session, reused = candidate, candidate.session, candidate == shared
+      connection.users, joined = connection.users + 1, true
+    end
+    local function connect()
+      use({ owner = owner, users = 0, last_id = 1 })
+      local initialized = rpc({ jsonrpc = "2.0", id = 1, method = "initialize", params = {
+        protocolVersion = protocol, capabilities = vim.empty_dict(), clientInfo = { name = "straps-kagi", version = "0.1.0" },
+      } })
+      if initialized.protocolVersion ~= protocol then error("unsupported MCP protocol version", 0) end
+      rpc({ jsonrpc = "2.0", method = "notifications/initialized" })
+    end
+    local function call_tool()
+      connection.last_id = connection.last_id + 1
+      return rpc({ jsonrpc = "2.0", id = connection.last_id, method = "tools/call", params = { name = name, arguments = arguments } })
+    end
+    local answered, result = false, nil
+    if shared and shared.owner == owner then
+      use(shared)
+      answered, result = pcall(call_tool)
+      if not answered then
+        if result ~= SESSION_ENDED then error(result, 0) end
+        if shared == connection then shared = nil end
+        connection.ended = true
+        leave()
+        connection, session = nil, nil
+      end
+    end
+    if not answered then
+      connect()
+      result = call_tool()
+    end
     if type(result.content) ~= "table" or not vim.islist(result.content) then error("invalid tool content", 0) end
     local texts = {}
     for _, item in ipairs(result.content) do
@@ -260,7 +297,13 @@ function M.call(name, arguments, config, ctx)
     if result.isError then error("tool error: " .. text, 0) end
     return text
   end)
-  if session and not is_cancelled() then
+  if connection then
+    leave()
+    connection.session = session
+    if ok and not connection.ended and (not shared or shared.owner ~= connection.owner) then shared = connection end
+    if not ok and shared == connection then shared = nil end
+  end
+  if session and shared ~= connection and not connection.ended and connection.users == 0 and not is_cancelled() then
     local cleaned, failure = pcall(request, "DELETE")
     if not cleaned then
       local note = "session cleanup failed: " .. sanitize(failure)

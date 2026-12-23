@@ -63,6 +63,9 @@ function M.setup(value)
       assert(not installed[name], "straps-kagi: registered tool was removed: " .. name)
     end
   end
+  if registry.add_category and not vim.tbl_contains(registry.call("fn.capability"), "search") then
+    registry.add_category("search")
+  end
   if not vim.tbl_contains(registry.call("fn.capability"), "search") then
     registry.define({ name = "fn.capability", kind = "fn", doc = "Preserve tool classifications and add the search category.",
       source = [==[

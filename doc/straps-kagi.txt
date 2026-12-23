@@ -231,14 +231,20 @@ key then goes to your provider; see |straps-privacy|.
 ==============================================================================
 10. TRANSPORT                                          *straps-kagi-transport*
 
-The endpoint is fixed. Each invocation initializes an MCP connection, sends
-the initialized notification and calls one upstream tool. Authentication
-goes through curl's stdin configuration, never process arguments. Redirects
-and automatic tool-call retries are disabled.
+The endpoint is fixed. The first call initializes an MCP session, sends the
+initialized notification and calls one upstream tool. After a success, later
+calls with the same API key reuse the session and send only the tool call.
+Authentication goes through curl's stdin configuration, never process
+arguments. Redirects are disabled. A tool call is sent again only when the
+server answers HTTP 404 because it ended the reused session.
 
-Cancellation kills the local request and skips session cleanup; remote work
-may continue. HTTP, protocol and tool errors are reported. A failed session
-cleanup is reported and does not retry the search.
+A failed call deletes the session, unless its time limit has passed, and the
+next call starts a new one. If another call is using the session, it stays,
+and is kept if that call succeeds. Quitting Neovim or changing the API key
+leaves the session for the server to expire. Cancellation kills the local
+request and skips session cleanup; remote work may continue. HTTP, protocol
+and tool errors are reported. A failed session cleanup is reported and does
+not retry the search.
 
 ==============================================================================
 11. HEALTH CHECK                                          *straps-kagi-health*

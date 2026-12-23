@@ -40,6 +40,13 @@ it("rejects setup in an active scope", function()
   check(not ok and tostring(err):find("trusted configuration", 1, true) ~= nil, "scoped setup accepted")
 end)
 
+it("adds its category without replacing the default classifier", function()
+  if not registry.add_category then return pending("this Straps has no registry.add_category") end
+  plugin.setup()
+  check(registry.is_default("fn.capability"), "setup replaced the default classifier")
+  check(vim.tbl_contains(registry.call("fn.capability"), "search"), "search category not listed")
+end)
+
 it("preserves classifiers and category extensions in both setup orders", function()
   _G.kagi_categories = { "edit", "custom" }
   registry.define({ name = "fn.capability", kind = "fn", source = [==[
@@ -82,6 +89,15 @@ end
   extension()
   plugin.setup()
   check(vim.deep_equal(registry.call("fn.capability"), { "search", "custom", "browser" }), "later extension lost")
+end)
+
+it("extends the classifier on a core without add_category", function()
+  local add_category = registry.add_category
+  registry.add_category = nil
+  finally(function() registry.add_category = add_category end)
+  registry.define({ name = "fn.capability", kind = "fn", source = 'return function(name) if name == nil then return { "edit" } end end' })
+  plugin.setup()
+  check(vim.deep_equal(registry.call("fn.capability"), { "edit", "search" }), "older core did not receive the category")
 end)
 
 it("preserves definition versions and resolves credentials only on invocation", function()

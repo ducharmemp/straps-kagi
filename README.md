@@ -19,7 +19,7 @@ Neovim 0.11 or newer, Straps, curl and a Kagi API key.
 
 Included in [straps-suite](https://github.com/ducharmemp/straps-suite) as `extensions.kagi`.
 
-Try it: `nix run github:ducharmemp/straps-kagi#trynix`. `trynix` is a flake package that starts Neovim with Straps and this extension configured. This `trynix` pins an older Straps whose `:StrapsLogin` signs in to ChatGPT only, so before the `nix run`, enter an Anthropic key with `read -rs ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY`. Inside `trynix`, run `:Straps` to open a session.
+Try it: `nix run github:ducharmemp/straps-kagi#trynix`. `trynix` is a flake package that starts Neovim with Straps and this extension configured. Inside `trynix`, run `:StrapsLogin` to store a provider login, then `:Straps` to open a session.
 
 ## Quick start
 
