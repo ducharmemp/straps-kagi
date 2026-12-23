@@ -4,7 +4,7 @@ This file holds the test commands for straps-kagi. Run them from the repository 
 
 ## Known issue
 
-Against the sibling `../straps` checkout, `tests/permissions_spec.lua` (2 errors) and `tests/setup_spec.lua` (5 errors) fail. Their first errors read `straps.registry.define: tool.search: declare exactly one of capability or capability_resolver`. The other three specs pass. With the development shell's default `STRAPS_ROOT`, the flake's Straps input, `tests/permissions_spec.lua` fails to load because that Straps revision has no `tests/helpers/route_stub.lua`, so `nix flake check --no-write-lock-file path:.` fails too. Fixing the specs is a separate code change.
+The flake's Straps input lacks `tests/helpers/route_stub.lua`. With that input, `tests/permissions_spec.lua` fails to load and `nix flake check --no-write-lock-file path:.` fails. The Busted commands below use the sibling checkout.
 
 ## Run the tests
 
@@ -29,7 +29,7 @@ Specs print `ASSERTIONS=N`. Set `STRAPS_KAGI_INVERT` to an assertion index to re
 
 ## Verify the result
 
-Apart from the known issue above, every spec reports no failures.
+With the sibling checkout, every spec must report zero failures, errors and pending cases.
 
 ## Documentation
 

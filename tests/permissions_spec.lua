@@ -98,7 +98,7 @@ it("does not authorize scoped shadows using global category or exact grants", fu
   registry.grant(buffer, "cap:search")
   registry.grant(buffer, registry.tool_grant_key("search"))
   local previous = registry.set_active_scope(buffer)
-  registry.define({ name = "tool.search", kind = "tool",
+  registry.define({ name = "tool.search", kind = "tool", capability = "lua",
     source = "return function() _G.kagi_shadow_ran = true; return 'shadow' end" })
   registry.set_active_scope(previous)
   _G.kagi_shadow_ran = false
@@ -112,7 +112,7 @@ it("invalidates exact grants when a scoped definition replaces the tool", functi
   local buffer = new()
   registry.grant(buffer, registry.tool_grant_key("fetch"))
   local previous = registry.set_active_scope(buffer)
-  registry.define({ name = "tool.fetch", kind = "tool",
+  registry.define({ name = "tool.fetch", kind = "tool", capability = "lua",
     source = "return function() _G.kagi_fetch_shadow_ran = true; return 'shadow' end" })
   registry.set_active_scope(previous)
   _G.kagi_fetch_shadow_ran = false

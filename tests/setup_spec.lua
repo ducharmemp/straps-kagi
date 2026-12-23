@@ -20,7 +20,7 @@ end)
 
 it("preflights both generic names before registration", function()
   for _, name in ipairs({ "search", "fetch" }) do
-    registry.define({ name = "tool." .. name, kind = "tool", source = "return function() end" })
+    registry.define({ name = "tool." .. name, kind = "tool", capability = "lua", source = "return function() end" })
     local before = registry.get("fn.capability")
     local ok, err = pcall(plugin.setup)
     check(not ok and tostring(err):find("registry collision", 1, true) ~= nil, "collision accepted")
@@ -136,7 +136,7 @@ it("retains global registration while status observes scoped shadows", function(
   local buffer = vim.api.nvim_create_buf(false, true)
   registry.ensure_scope(buffer)
   local previous = registry.set_active_scope(buffer)
-  registry.define({ name = "tool.search", kind = "tool", source = "return function() end" })
+  registry.define({ name = "tool.search", kind = "tool", capability = "lua", source = "return function() end" })
   check(plugin.status().registered == false, "status ignored scoped shadow")
   registry.set_active_scope(previous)
   vim.api.nvim_buf_delete(buffer, { force = true })
