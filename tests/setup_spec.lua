@@ -47,6 +47,11 @@ it("adds its category without replacing the default classifier", function()
   check(vim.tbl_contains(registry.call("fn.capability"), "search"), "search category not listed")
 end)
 
+it("describes its command with the plugin prefix", function()
+  plugin.setup()
+  check(vim.startswith(vim.api.nvim_get_commands({}).StrapsKagiLogin.definition, "straps-kagi: "), "command description")
+end)
+
 it("preserves classifiers and category extensions in both setup orders", function()
   _G.kagi_categories = { "edit", "custom" }
   registry.define({ name = "fn.capability", kind = "fn", source = [==[

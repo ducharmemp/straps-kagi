@@ -89,7 +89,7 @@ end
     end
   end
   if not installed_command then
-    vim.api.nvim_create_user_command("StrapsKagiLogin", login_command, { nargs = 0, desc = "Store a Kagi API key with a secret prompt" })
+    vim.api.nvim_create_user_command("StrapsKagiLogin", login_command, { nargs = 0, desc = "straps-kagi: store a Kagi API key with a secret prompt" })
     installed_command = command_state()
   end
   config = candidate
