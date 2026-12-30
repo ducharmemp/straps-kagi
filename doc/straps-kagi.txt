@@ -131,10 +131,10 @@ file with mode 0600. Keys must contain at most 4096 bytes. Never pass a key
 as a command argument or put credentials in a transcript.
 
 An existing invalid, empty, unreadable or insecure stored file stops
-resolution even when the environment contains a key. Secure symlink targets
-can be read; writes and deletes refuse symlinks. The store does not defend
-against another process, running as your user, that replaces the `straps`
-directory while the store is using it. An explicit `api_key` callback
+resolution even when the environment contains a key. The store reads a
+secure symlink target; writes and deletes refuse symlinks. The store does
+not defend against another process, running as your user, that replaces the
+`straps` directory while the store is using it. An explicit `api_key` callback
 (|straps-kagi-options|) overrides both stored and environment credentials
 and must return a valid key.
 
@@ -208,8 +208,8 @@ max_output_bytes   Default 100000, minimum 32. Cap on retained success or
                    error text; truncated text carries a marker.
 
                                                         *straps_kagi.status()*
-`require("straps_kagi").status()` reports configuration, endpoint and
-registration state without returning the key.
+`require("straps_kagi").status()` returns `configured` (whether `setup()`
+ran), `registered` and `endpoint`. It returns no option value and no key.
 
 ==============================================================================
 9. DATA AND PRIVACY                   *straps-kagi-data* *straps-kagi-privacy*
@@ -257,9 +257,8 @@ Straps registry, tool registration, the stored key file's mode, curl and
 12. LIMITS                                                *straps-kagi-limits*
 
 Supports MCP 2025-06-18 HTTP POST JSON/SSE responses. No local stdio, OAuth,
-dynamic tool discovery or general bidirectional server streams. Hosted
-compatibility requires an authenticated smoke test; fixture tests cannot
-establish it. Two things remain unverified: live compatibility with the
-hosted server, and tests on platforms other than `x86_64-linux`.
+dynamic tool discovery or general bidirectional server streams. Two things
+remain unverified: live compatibility with the hosted server, and tests on
+platforms other than `x86_64-linux`.
 
 vim:tw=78:ts=8:noet:ft=help:norl:

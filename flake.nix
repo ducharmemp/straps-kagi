@@ -1,5 +1,5 @@
 {
-  description = "Kagi search and page extraction for straps.nvim";
+  description = "Kagi search and page extraction for Straps";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/3ec636362e1816bc2f0888fa0fa2c69f1bc9e504";
   inputs.straps = { url = "github:ducharmemp/straps/0704ecb53698debee302fe6fe0e3710ce46d6432"; flake = false; };
   inputs.nixpkgs-0_11.url = "github:NixOS/nixpkgs/ac62194c3917d5f474c1a844b6fd6da2db95077d";
@@ -15,7 +15,7 @@
         pname = "straps-kagi";
         version = "dev";
         src = pluginSource;
-        meta = { description = "Kagi search tools for straps.nvim"; license = lib.licenses.mit; };
+        meta = { description = "Kagi search tools for Straps"; license = lib.licenses.mit; };
       };
       testPackages = pkgs: neovim: [ neovim pkgs.luajitPackages.busted pkgs.luajitPackages.nlua pkgs.curl pkgs.bash pkgs.coreutils ];
       strapsFlake = (import "${straps}/flake.nix").outputs { self = straps // strapsFlake; inherit nixpkgs; };
