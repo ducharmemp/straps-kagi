@@ -13,11 +13,13 @@ nix flake check path:. --no-write-lock-file
 nix build path:.#default --no-link --no-write-lock-file
 ```
 
-Each spec runs in a separate headless Neovim. The flake checks the pinned default Neovim, Neovim 0.11 and a configured Nixvim startup. Run the baseline suite on Neovim 0.11 with:
+Each spec runs in a separate headless Neovim. The flake checks the pinned default Neovim, Neovim 0.11, Neovim nightly and a configured Nixvim startup. Run the baseline suite on Neovim 0.11 with:
 
 ```sh
 nix develop path:.#nvim-0_11 --no-write-lock-file --command env STRAPS_ROOT=../straps bash -c 'fail=0; for spec in tests/*_spec.lua; do busted "$spec" || fail=1; done; exit "$fail"'
 ```
+
+The `tests-nightly` check runs the same tests on the Neovim nightly that `flake.lock` pins, on every system except `x86_64-darwin`. A weekly CI run uses the newest nightly.
 
 Fixtures use a fake curl and make no real Kagi requests.
 

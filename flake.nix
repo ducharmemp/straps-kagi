@@ -1,15 +1,19 @@
 {
   description = "Kagi search and page extraction for Straps";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/3ec636362e1816bc2f0888fa0fa2c69f1bc9e504";
+  inputs.neovim-nightly-overlay.url = "github:nix-community/neovim-nightly-overlay/28cce910aab26a7b01f25205c1407b577f724acc";
   inputs.straps = { url = "github:ducharmemp/straps/0704ecb53698debee302fe6fe0e3710ce46d6432"; flake = false; };
   inputs.nixpkgs-0_11.url = "github:NixOS/nixpkgs/ac62194c3917d5f474c1a844b6fd6da2db95077d";
   inputs.nixvim.url = "github:nix-community/nixvim/453dc9c5037e6d1bec81d2a51ddacd58a2f44e9c";
   inputs.nixvim.inputs.nixpkgs.follows = "nixpkgs";
-  outputs = { self, nixpkgs, nixpkgs-0_11, nixvim, straps }:
+  outputs = { self, nixpkgs, nixpkgs-0_11, nixvim, straps, ... }@inputs:
     let
       lib = nixpkgs.lib;
       systems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
       each = f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      nightlyPackages = system: inputs.neovim-nightly-overlay.inputs.nixpkgs.legacyPackages.${system}.extend (_: _: {
+        neovim-unwrapped = inputs.neovim-nightly-overlay.packages.${system}.default;
+      });
       pluginSource = lib.fileset.toSource { root = ./.; fileset = lib.fileset.unions [ ./lua ./doc ./README.md ./LICENSE ]; };
       mkPlugin = pkgs: pkgs.vimUtils.buildVimPlugin {
         pname = "straps-kagi";
@@ -17,9 +21,9 @@
         src = pluginSource;
         meta = { description = "Kagi search tools for Straps"; license = lib.licenses.mit; };
       };
-      testPackages = pkgs: neovim: [ neovim pkgs.luajitPackages.busted pkgs.luajitPackages.nlua pkgs.curl pkgs.bash pkgs.coreutils ];
+      testPackages = pkgs: nvimPkgs: [ nvimPkgs.neovim nvimPkgs.luajitPackages.busted nvimPkgs.luajitPackages.nlua pkgs.curl pkgs.bash pkgs.coreutils ];
       strapsFlake = (import "${straps}/flake.nix").outputs { self = straps // strapsFlake; inherit nixpkgs; };
-      mkCheck = pkgs: neovim: pkgs.runCommand "straps-kagi-tests" { nativeBuildInputs = testPackages pkgs neovim; } ''
+      mkCheck = pkgs: nvimPkgs: pkgs.runCommand "straps-kagi-tests" { nativeBuildInputs = testPackages pkgs nvimPkgs; } ''
         cp -r ${self} source
         chmod -R u+w source
         cd source
@@ -61,15 +65,15 @@
       overlays.default = final: prev: { vimPlugins = prev.vimPlugins // { straps-kagi = mkPlugin final; }; };
       nixvimModules = { default = module; straps-kagi = module; };
       devShells = each (pkgs: {
-        default = pkgs.mkShell { packages = testPackages pkgs pkgs.neovim; STRAPS_ROOT = toString straps; };
+        default = pkgs.mkShell { packages = testPackages pkgs pkgs; STRAPS_ROOT = toString straps; };
         nvim-0_11 = pkgs.mkShell {
-          packages = testPackages pkgs nixpkgs-0_11.legacyPackages.${pkgs.stdenv.hostPlatform.system}.neovim;
+          packages = testPackages pkgs nixpkgs-0_11.legacyPackages.${pkgs.stdenv.hostPlatform.system};
           STRAPS_ROOT = toString straps;
         };
       });
-      checks = each (pkgs: {
-        tests = mkCheck pkgs pkgs.neovim;
-        tests-0_11 = mkCheck pkgs nixpkgs-0_11.legacyPackages.${pkgs.stdenv.hostPlatform.system}.neovim;
+      checks = lib.genAttrs systems (system: let pkgs = nixpkgs.legacyPackages.${system}; in {
+        tests = mkCheck pkgs pkgs;
+        tests-0_11 = mkCheck pkgs nixpkgs-0_11.legacyPackages.${pkgs.stdenv.hostPlatform.system};
         nixvim-startup = let
           editor = nixvim.legacyPackages.${pkgs.stdenv.hostPlatform.system}.makeNixvim {
             imports = [ strapsFlake.nixvimModules.default module ];
@@ -83,6 +87,8 @@
           nvim --headless -c 'lua local ok = pcall(function() assert(require("straps_kagi").status().registered); assert(require("straps.registry").call("fn.capability", "search", {}) == "search") end); if not ok then vim.cmd("cquit 1") end' -c 'qa!'
           touch "$out"
         '';
+      } // lib.optionalAttrs (inputs.neovim-nightly-overlay.packages ? ${system}) {
+        tests-nightly = mkCheck pkgs (nightlyPackages system);
       });
     };
 }

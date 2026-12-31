@@ -49,7 +49,8 @@ end)
 
 it("describes its command with the plugin prefix", function()
   plugin.setup()
-  check(vim.startswith(vim.api.nvim_get_commands({}).StrapsKagiLogin.definition, "straps-kagi: "), "command description")
+  local command = vim.api.nvim_get_commands({}).StrapsKagiLogin
+  check(vim.startswith(command.desc or command.definition, "straps-kagi: "), "command description")
 end)
 
 it("preserves classifiers and category extensions in both setup orders", function()
