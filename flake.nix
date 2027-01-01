@@ -2,7 +2,7 @@
   description = "Kagi search and page extraction for Straps";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/3ec636362e1816bc2f0888fa0fa2c69f1bc9e504";
   inputs.neovim-nightly-overlay.url = "github:nix-community/neovim-nightly-overlay/28cce910aab26a7b01f25205c1407b577f724acc";
-  inputs.straps = { url = "github:ducharmemp/straps/0704ecb53698debee302fe6fe0e3710ce46d6432"; flake = false; };
+  inputs.straps = { url = "github:ducharmemp/straps/e292ec864a5fffa4c90c5b565ef17818ea98738a"; flake = false; };
   inputs.nixpkgs-0_11.url = "github:NixOS/nixpkgs/ac62194c3917d5f474c1a844b6fd6da2db95077d";
   inputs.nixvim.url = "github:nix-community/nixvim/453dc9c5037e6d1bec81d2a51ddacd58a2f44e9c";
   inputs.nixvim.inputs.nixpkgs.follows = "nixpkgs";
